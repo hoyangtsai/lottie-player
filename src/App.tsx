@@ -1,42 +1,173 @@
-function App() {
+/**
+ * Main Application Component
+ * Integrates XState machine with all UI components
+ */
+
+import { useEffect, useCallback, useState } from 'react';
+import { useMachine } from '@xstate/react';
+import { appMachine } from './machines';
+import { Header } from './components/Header';
+import { PlayerGrid } from './components/PlayerGrid';
+import { ControlPanel } from './components/ControlPanel';
+import type { LayoutType } from './components/ControlPanel/LayoutControls';
+import type { AnimationData, PlayerType } from './types';
+
+/**
+ * Main App component
+ */
+function App(): JSX.Element {
+  const [state, send] = useMachine(appMachine);
+  const [layout, setLayout] = useState<LayoutType>('grid-2x2');
+
+  // Extract derived state
+  const { present } = state.context;
+  const canUndo = state.can({ type: 'UNDO' });
+  const canRedo = state.can({ type: 'REDO' });
+
+  /**
+   * Handle animation file load
+   */
+  const handleLoad = useCallback(
+    (data: AnimationData, fileName: string) => {
+      send({ type: 'LOAD_ANIMATION', data, fileName });
+    },
+    [send]
+  );
+
+  /**
+   * Handle player type/version change
+   */
+  const handlePlayerChange = useCallback(
+    (playerId: string, playerType: PlayerType, version: string) => {
+      send({ type: 'CHANGE_PLAYER', playerId, playerType, version });
+    },
+    [send]
+  );
+
+  /**
+   * Handle player ready event
+   */
+  const handlePlayerReady = useCallback(
+    (playerId: string, totalFrames: number) => {
+      send({ type: 'PLAYER_READY', playerId, totalFrames });
+    },
+    [send]
+  );
+
+  /**
+   * Handle player frame update
+   */
+  const handlePlayerFrame = useCallback(
+    (playerId: string, frame: number) => {
+      send({ type: 'PLAYER_FRAME', playerId, frame });
+    },
+    [send]
+  );
+
+  /**
+   * Handle player complete event
+   */
+  const handlePlayerComplete = useCallback(
+    (playerId: string) => {
+      send({ type: 'PLAYER_COMPLETE', playerId });
+    },
+    [send]
+  );
+
+  /**
+   * Handle player error
+   */
+  const handlePlayerError = useCallback(
+    (playerId: string, error: Error) => {
+      send({ type: 'PLAYER_ERROR', playerId, error });
+      console.error(`Player ${playerId} error:`, error);
+    },
+    [send]
+  );
+
+  /**
+   * Keyboard shortcuts
+   */
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      // Undo: Cmd+Z or Ctrl+Z
+      if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
+        e.preventDefault();
+
+        if (e.shiftKey) {
+          // Redo: Cmd+Shift+Z or Ctrl+Shift+Z
+          send({ type: 'REDO' });
+        } else {
+          // Undo
+          send({ type: 'UNDO' });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [send]);
+
+  /**
+   * Sync fullscreen state with browser fullscreen API
+   */
+  useEffect(() => {
+    const handleFullscreenChange = (): void => {
+      const isCurrentlyFullscreen = !!document.fullscreenElement;
+
+      // Sync state with actual fullscreen status
+      if (isCurrentlyFullscreen && !present.playback.isFullscreen) {
+        send({ type: 'ENTER_FULLSCREEN' });
+      } else if (!isCurrentlyFullscreen && present.playback.isFullscreen) {
+        send({ type: 'EXIT_FULLSCREEN' });
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+    };
+  }, [present.playback.isFullscreen, send]);
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
-      <div className="max-w-2xl w-full bg-white rounded-2xl shadow-xl p-8">
-        <h1 className="text-4xl font-bold text-gray-800 mb-4">
-          Welcome to Lottie Editor
-        </h1>
-        <p className="text-lg text-gray-600 mb-6">
-          Your Vite + React + TypeScript + Tailwind CSS setup is complete!
-        </p>
+    <div className="h-screen flex flex-col bg-gray-50">
+      {/* Header */}
+      <Header />
 
-        <div className="space-y-4">
-          <div className="flex items-center gap-3 p-4 bg-green-50 border border-green-200 rounded-lg">
-            <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-            <span className="text-green-800 font-medium">React is working</span>
-          </div>
-
-          <div className="flex items-center gap-3 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-            <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
-            <span className="text-blue-800 font-medium">TypeScript is configured</span>
-          </div>
-
-          <div className="flex items-center gap-3 p-4 bg-purple-50 border border-purple-200 rounded-lg">
-            <div className="w-2 h-2 bg-purple-500 rounded-full"></div>
-            <span className="text-purple-800 font-medium">Tailwind CSS is styled</span>
-          </div>
+      {/* Main Content Area - Contains PlayerGrid and ControlPanel */}
+      <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+        {/* Player Grid - Fills remaining space after ControlPanel */}
+        <div className="flex-1 min-h-0">
+          <PlayerGrid
+            players={present.players}
+            animationData={present.animation?.data || null}
+            playbackState={present.playback}
+            layout={layout}
+            onPlayerChange={handlePlayerChange}
+            onPlayerReady={handlePlayerReady}
+            onPlayerFrame={handlePlayerFrame}
+            onPlayerComplete={handlePlayerComplete}
+            onPlayerError={handlePlayerError}
+            onLoad={handleLoad}
+            showTransparency={present.playback.showTransparency}
+            backgroundColor={present.playback.backgroundColor}
+          />
         </div>
 
-        <div className="mt-8 p-6 bg-gray-50 rounded-lg">
-          <h2 className="text-xl font-semibold text-gray-800 mb-2">Next Steps</h2>
-          <ul className="list-disc list-inside text-gray-600 space-y-1">
-            <li>Start building your Lottie animation editor</li>
-            <li>Add lottie-web library for animation playback</li>
-            <li>Create components for file upload and editing</li>
-          </ul>
+        {/* Control Panel - Fixed height 80px */}
+        <div className="h-20 shrink-0">
+          <ControlPanel
+            playbackState={present.playback}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            layout={layout}
+            onLayoutChange={setLayout}
+            send={send}
+          />
         </div>
       </div>
     </div>
-  )
+  );
 }
 
-export default App
+export default App;

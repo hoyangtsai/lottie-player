@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(test:*)",
+      "WebFetch(domain:vitejs.dev)",
+      "WebFetch(domain:vite.dev)",
+      "Bash(yarn create:*)",
+      "Bash(npm create:*)",
+      "Bash(yarn install:*)",
+      "Bash(yarn add:*)",
+      "Bash(npx tailwindcss init:*)",
+      "Bash(yarn dev)",
+      "Bash(cat:*)",
+      "Bash(ls:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

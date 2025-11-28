@@ -16,6 +16,8 @@ export interface PlayerVersion {
   type: PlayerType;
   version: string;
   label: string;
+  isLocal: boolean;
+  cdnUrl?: string;
 }
 
 /**

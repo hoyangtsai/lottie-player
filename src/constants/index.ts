@@ -8,6 +8,11 @@ export {
   DEFAULT_PLAYERS,
   getPlayerVersions,
   getDefaultVersion,
+  isPreinstalledVersion,
+  NPM_PACKAGE_NAMES,
+  PREINSTALLED_VERSIONS,
+  CDN_ENTRY_FILES,
+  buildCdnUrl,
 } from './players.constants';
 
 // App constants

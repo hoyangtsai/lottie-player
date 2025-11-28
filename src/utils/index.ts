@@ -25,3 +25,16 @@ export {
   parseAnimationFile,
   formatFileSize,
 } from './file.utils';
+
+// Player loader utilities
+export {
+  fetchAvailableVersions,
+  loadPlayerVersion,
+  unloadPlayerVersion,
+  isPreinstalledVersion,
+  getPreinstalledVersion,
+  buildCdnUrl,
+  clearAllCaches,
+  NPM_PACKAGE_NAMES,
+  PREINSTALLED_VERSIONS,
+} from './playerLoader.utils';

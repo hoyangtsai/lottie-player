@@ -1,10 +1,15 @@
 /**
  * Skottie Player Component
- * Wrapper for CanvasKit/Skottie WASM-based player
+ * Wrapper for CanvasKit/Skottie WASM-based player with dynamic version loading
  */
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import type { BasePlayerProps } from '../../types';
+import {
+  loadPlayerVersion,
+  getPreinstalledVersion,
+  NPM_PACKAGE_NAMES,
+} from '../../utils/playerLoader.utils';
 
 // CanvasKit types
 interface CanvasKit {
@@ -34,75 +39,100 @@ interface Canvas {
   // Add other canvas methods as needed
 }
 
-// Global CanvasKit instance
-let canvasKitInstance: CanvasKit | null = null;
-let canvasKitPromise: Promise<CanvasKit> | null = null;
+/**
+ * Extended props with version support
+ */
+interface SkottiePlayerProps extends BasePlayerProps {
+  version: string;
+}
+
+// Cache for CanvasKit instances by version
+const canvasKitCache = new Map<string, CanvasKit>();
+const canvasKitPromiseCache = new Map<string, Promise<CanvasKit>>();
 
 /**
- * Initialize CanvasKit WASM module
+ * Initialize CanvasKit WASM module for a specific version
  */
-async function initCanvasKit(): Promise<CanvasKit> {
+async function initCanvasKit(version: string): Promise<CanvasKit> {
   // Return existing instance if already loaded
-  if (canvasKitInstance) {
-    return canvasKitInstance;
+  const cached = canvasKitCache.get(version);
+  if (cached) {
+    return cached;
   }
 
   // Return existing promise if initialization is in progress
-  if (canvasKitPromise) {
-    return canvasKitPromise;
+  const existingPromise = canvasKitPromiseCache.get(version);
+  if (existingPromise) {
+    return existingPromise;
   }
 
   // Start initialization
-  canvasKitPromise = (async () => {
+  const loadPromise = (async () => {
     try {
-      // Load CanvasKit from CDN to avoid Vite bundling issues
-      const script = document.createElement('script');
-      script.src = 'https://unpkg.com/canvaskit-wasm@0.40.0/bin/full/canvaskit.js';
+      // Use shared loader for CDN loading
+      const ck = await loadPlayerVersion('skottie', version);
       
-      // Wait for script to load
-      await new Promise<void>((resolve, reject) => {
-        script.onload = () => resolve();
-        script.onerror = () => reject(new Error('Failed to load CanvasKit script'));
-        document.head.appendChild(script);
-      });
-
-      // CanvasKitInit is now available globally
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const CanvasKitInit = (window as any).CanvasKitInit;
-      
-      if (!CanvasKitInit) {
-        throw new Error('CanvasKitInit not found after loading script');
+      if (ck) {
+        canvasKitCache.set(version, ck);
+        return ck;
       }
 
-      const ck = await CanvasKitInit({
-        locateFile: (file: string) => {
-          // Use CDN for WASM files
-          return `https://unpkg.com/canvaskit-wasm@0.40.0/bin/full/${file}`;
-        },
-      });
+      // For pre-installed version, load directly (as loadPlayerVersion returns null)
+      const preinstalled = getPreinstalledVersion('skottie');
+      if (version === preinstalled) {
+        // Load CanvasKit from CDN for pre-installed version too
+        // (CanvasKit WASM is always loaded from CDN due to bundling issues)
+        const script = document.createElement('script');
+        const packageName = NPM_PACKAGE_NAMES['skottie'];
+        script.src = `https://unpkg.com/${packageName}@${version}/bin/full/canvaskit.js`;
+        
+        await new Promise<void>((resolve, reject) => {
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error('Failed to load CanvasKit script'));
+          document.head.appendChild(script);
+        });
 
-      canvasKitInstance = ck;
-      return ck;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const CanvasKitInit = (window as any).CanvasKitInit;
+        
+        if (!CanvasKitInit) {
+          throw new Error('CanvasKitInit not found after loading script');
+        }
+
+        const canvasKit = await CanvasKitInit({
+          locateFile: (file: string) => {
+            return `https://unpkg.com/${packageName}@${version}/bin/full/${file}`;
+          },
+        });
+
+        canvasKitCache.set(version, canvasKit);
+        return canvasKit;
+      }
+
+      throw new Error('Failed to load CanvasKit');
     } catch (error) {
-      canvasKitPromise = null; // Reset on error so we can retry
+      canvasKitPromiseCache.delete(version); // Reset on error so we can retry
       throw new Error(`Failed to initialize CanvasKit: ${error}`);
     }
   })();
 
-  return canvasKitPromise;
+  canvasKitPromiseCache.set(version, loadPromise);
+  return loadPromise;
 }
 
 /**
  * SkottiePlayer component
  * Renders Lottie animations using Skottie (Skia-based WASM player)
+ * Supports dynamic version loading from CDN
  */
-export const SkottiePlayer = React.memo<BasePlayerProps>(({
+export const SkottiePlayer = React.memo<SkottiePlayerProps>(({
   id,
   animationData,
   isPlaying,
   currentFrame,
   speed,
   loop,
+  version,
   onReady,
   onFrame,
   onComplete,
@@ -116,6 +146,8 @@ export const SkottiePlayer = React.memo<BasePlayerProps>(({
   const currentTimeRef = useRef<number>(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [usingFallback, setUsingFallback] = useState(false);
+  const [loadedVersion, setLoadedVersion] = useState<string>(version);
   const totalFramesRef = useRef<number>(0);
   const fpsRef = useRef<number>(60);
 
@@ -131,9 +163,25 @@ export const SkottiePlayer = React.memo<BasePlayerProps>(({
       try {
         setIsLoading(true);
         setError(null);
+        setUsingFallback(false);
 
-        // Initialize CanvasKit
-        const CanvasKit = await initCanvasKit();
+        let CanvasKit: CanvasKit;
+
+        try {
+          // Initialize CanvasKit with requested version
+          CanvasKit = await initCanvasKit(version);
+          setLoadedVersion(version);
+        } catch (versionError) {
+          // Fallback to pre-installed version
+          const fallbackVersion = getPreinstalledVersion('skottie');
+          console.warn(
+            `Failed to load CanvasKit v${version}, falling back to pre-installed v${fallbackVersion}:`,
+            versionError
+          );
+          CanvasKit = await initCanvasKit(fallbackVersion);
+          setLoadedVersion(fallbackVersion);
+          setUsingFallback(true);
+        }
         
         if (!mounted || !canvasRef.current) return;
 
@@ -190,7 +238,7 @@ export const SkottiePlayer = React.memo<BasePlayerProps>(({
         surfaceRef.current = null;
       }
     };
-  }, [animationData, id, onReady, onError]);
+  }, [animationData, id, version, onReady, onError]);
 
   /**
    * Render frame
@@ -297,18 +345,25 @@ export const SkottiePlayer = React.memo<BasePlayerProps>(({
       <div className="w-full h-full flex items-center justify-center bg-gray-100 text-gray-500">
         <div className="text-center">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-500 mx-auto mb-2"></div>
-          <p className="text-sm">Loading Skottie...</p>
+          <p className="text-sm">Loading Skottie v{version}...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="w-full h-full"
-      style={{ display: 'block' }}
-    />
+    <div className="w-full h-full relative">
+      <canvas
+        ref={canvasRef}
+        className="w-full h-full"
+        style={{ display: 'block' }}
+      />
+      {usingFallback && (
+        <div className="absolute top-1 right-1 text-xs text-amber-600 bg-amber-50 px-1 rounded">
+          fallback v{loadedVersion}
+        </div>
+      )}
+    </div>
   );
 });
 

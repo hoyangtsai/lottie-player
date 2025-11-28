@@ -3,11 +3,12 @@
  * Individual player container with type/version selectors
  */
 
-import React, { useCallback, useMemo, useRef } from 'react';
-import { Upload } from 'lucide-react';
+import React, { useCallback, useRef } from 'react';
+import { Upload, Loader2 } from 'lucide-react';
 import { LottieWebPlayer, DotLottiePlayer, SkottiePlayer } from '../players';
-import { getPlayerVersions, CHECKERBOARD_PATTERN } from '../../constants';
+import { CHECKERBOARD_PATTERN, getDefaultVersion } from '../../constants';
 import { parseAnimationFile } from '../../utils';
+import { usePlayerVersions } from '../../hooks';
 import type { PlayerConfig, AnimationData, PlayerType, PlaybackState } from '../../types';
 
 /**
@@ -43,16 +44,17 @@ export const PlayerSlot: React.FC<PlayerSlotProps> = ({
   showTransparency,
   backgroundColor,
 }) => {
-  const versions = useMemo(() => getPlayerVersions(config.type), [config.type]);
+  const { versions, isLoading: isLoadingVersions } = usePlayerVersions(config.type);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   /**
-   * Handle player type change
+   * Handle player type change - reset to pre-installed version
    */
   const handleTypeChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const newType = event.target.value as PlayerType;
-      const defaultVersion = getPlayerVersions(newType)[0]?.version || '1.0.0';
+      // Reset to pre-installed (default) version when changing type
+      const defaultVersion = getDefaultVersion(newType);
       onPlayerChange(config.id, newType, defaultVersion);
     },
     [config.id, onPlayerChange]
@@ -112,6 +114,7 @@ export const PlayerSlot: React.FC<PlayerSlotProps> = ({
       totalFrames: playbackState.totalFrames,
       speed: playbackState.speed,
       loop: playbackState.loop,
+      version: config.version,
       onReady: onPlayerReady,
       onFrame: onPlayerFrame,
       onComplete: onPlayerComplete,
@@ -158,14 +161,22 @@ export const PlayerSlot: React.FC<PlayerSlotProps> = ({
         <select
           value={config.version}
           onChange={handleVersionChange}
-          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+          disabled={isLoadingVersions}
+          className="px-3 py-1.5 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
         >
-          {versions.map((v) => (
-            <option key={v.version} value={v.version}>
-              {v.label}
-            </option>
-          ))}
+          {isLoadingVersions ? (
+            <option>Loading...</option>
+          ) : (
+            versions.map((v) => (
+              <option key={v.version} value={v.version}>
+                {v.label}
+              </option>
+            ))
+          )}
         </select>
+        {isLoadingVersions && (
+          <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+        )}
       </div>
 
       {/* Player container */}
